@@ -25,6 +25,9 @@
   const STEP_MS = 2800; // CONFIG.UNDERGROUND.STEP_MS
   const STYLE_ID = 'pc-ug-loot-preview-style';
   const PREVIEW_CLASS = 'pc-ug-prev';
+  const PREV_BOX_CLASS = 'pc-ug-prev-box';
+  const ETA_CLASS = 'pc-ug-eta';
+  const MAX_FLOORS = 500; // CONFIG.UNDERGROUND.FLOORS
 
   const GEODE_TIERS = ['common', 'uncommon', 'rare', 'legendary'];
   const FOSSIL_ITEMS = Object.freeze({
@@ -40,29 +43,56 @@
   });
 
   const CSS = `
-    .ug-loot .mp-it.${PREVIEW_CLASS} {
+    .ug-sac:has(.${PREV_BOX_CLASS}:not(:empty)) {
+      display: flex !important;
+      flex-wrap: wrap;
+    }
+    .ug-sac .${PREV_BOX_CLASS} {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 10px;
+      min-width: 0;
+      padding: 4px 6px 4px 0;
+    }
+    .ug-sac .${PREV_BOX_CLASS}:empty {
+      display: none;
+    }
+    .${PREV_BOX_CLASS} .mp-it.${PREVIEW_CLASS} {
       position: relative;
       background: color-mix(in srgb, var(--sunken, #1b2030) 62%, transparent);
       border: 2px dashed rgba(255, 255, 255, .34);
     }
-    :root[data-theme="light"] .ug-loot .mp-it.${PREVIEW_CLASS} {
+    :root[data-theme="light"] .${PREV_BOX_CLASS} .mp-it.${PREVIEW_CLASS} {
       border-color: rgba(45, 58, 82, .34);
     }
-    .ug-loot .mp-it.${PREVIEW_CLASS} img {
+    .${PREV_BOX_CLASS} .mp-it.${PREVIEW_CLASS} img {
       opacity: .72;
       filter: saturate(.85) brightness(.9);
     }
-    .ug-loot .mp-it.${PREVIEW_CLASS} .it-c {
+    .${PREV_BOX_CLASS} .mp-it.${PREVIEW_CLASS} .it-c {
       position: absolute;
       z-index: 2;
       opacity: .92;
     }
-    .ug-loot .ug-money.${PREVIEW_CLASS} {
+    .${PREV_BOX_CLASS} .ug-money.${PREVIEW_CLASS} {
       color: var(--muted, #9aa4b2);
       opacity: .78;
       border-bottom: 1px dashed currentColor;
       height: auto;
       line-height: 1.2;
+    }
+    .ug-gain .${ETA_CLASS} {
+      display: inline-flex;
+      align-items: center;
+      font-size: var(--fs-micro, 12px);
+      line-height: 1.3;
+      color: var(--muted, #9aa4b2);
+      white-space: nowrap;
+      margin-inline-start: 8px;
+    }
+    .ug-gain:has(> [data-p="xp"]:empty) .${ETA_CLASS} {
+      margin-inline-start: 0;
     }
   `;
 
@@ -269,6 +299,17 @@
     return Math.max(0, Math.floor(Number(n) || 0)).toLocaleString('en-US');
   }
 
+  function fmtRemaining(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const pad = (v) => String(v).padStart(2, '0');
+    if (h > 0) return `${h}时${pad(m)}分${pad(s)}秒`;
+    if (m > 0) return `${m}分${pad(s)}秒`;
+    return `${s}秒`;
+  }
+
   function slotForBay(slots, bayIndex, slotsMax) {
     const exact = slots.find((s) => s && s.bay === bayIndex);
     if (exact) return exact;
@@ -286,76 +327,177 @@
     return fallback[freeBays.indexOf(bayIndex)] || null;
   }
 
-  function clearPreviewFromBox(box) {
-    const prevNodes = box.querySelectorAll(`.${PREVIEW_CLASS}`);
-    for (let i = 0; i < prevNodes.length; i++) prevNodes[i].remove();
-    delete box.dataset.pcUgPrevSig;
+  function clearPreviewFromSac(sac) {
+    if (!sac) return;
+    const prevBox = sac.querySelector(`.${PREV_BOX_CLASS}`);
+    if (prevBox) prevBox.remove();
+  }
+
+  function clearEtaFromBay(bay) {
+    if (!bay) return;
+    const eta = bay.querySelector(`.${ETA_CLASS}`);
+    if (eta) eta.remove();
   }
 
   function clearAllPreviews() {
-    const boxes = document.querySelectorAll('#screen-underground .ug-loot[data-p="loot"]');
-    for (let i = 0; i < boxes.length; i++) clearPreviewFromBox(boxes[i]);
+    const boxes = document.querySelectorAll(`#screen-underground .${PREV_BOX_CLASS}`);
+    for (let i = 0; i < boxes.length; i++) boxes[i].remove();
+    const etas = document.querySelectorAll(`#screen-underground .${ETA_CLASS}`);
+    for (let i = 0; i < etas.length; i++) etas[i].remove();
   }
 
-  function renderPreviewIntoBox(box, slot, now) {
+  function renderEtaIntoBay(bay, slot, now) {
+    if (!slot || !slot.res || typeof slot.res !== 'object') {
+      clearEtaFromBay(bay);
+      return;
+    }
+    const prog = computeProgress(slot, now);
+    if (prog.done) {
+      clearEtaFromBay(bay);
+      return;
+    }
+    const gainEl = bay.querySelector('.ug-gain');
+    if (!gainEl) return;
+
+    const totalFloors = Math.max(0, Math.floor(Number(slot.res.floors) || 0));
+    const endMs = Number(slot.end) || 0;
+    const remMs = Math.max(0, endMs - now);
+    const cleared = !slot.res.lost && totalFloors >= MAX_FLOORS;
+    const floorText = cleared
+      ? `通关 ${totalFloors} 层`
+      : `止步 ${totalFloors} 层`;
+    const nextText = endMs > 0
+      ? `${floorText} · 剩余 ${fmtRemaining(remMs)}`
+      : floorText;
+
+    let etaEl = gainEl.querySelector(`.${ETA_CLASS}`);
+    if (!etaEl) {
+      etaEl = document.createElement('span');
+      etaEl.className = ETA_CLASS;
+      gainEl.appendChild(etaEl);
+    }
+    if (etaEl.textContent !== nextText) etaEl.textContent = nextText;
+  }
+
+  function ensurePreviewBox(sac) {
+    let prevBox = sac.querySelector(`.${PREV_BOX_CLASS}`);
+    if (!prevBox) {
+      prevBox = document.createElement('div');
+      prevBox.className = PREV_BOX_CLASS;
+      sac.appendChild(prevBox);
+    }
+    return prevBox;
+  }
+
+  // 在独立兄弟容器 .pc-ug-prev-box 中做原地增量 Diff 更新：
+  // 1) 游戏每次提升楼层覆写 .ug-loot[data-p="loot"].innerHTML 时完全不会清空我们的预览容器；
+  // 2) 数量变化时原地复用意有的 <span>/<img> 节点，仅更新数字，彻底消除楼层切换时的闪烁。
+  function renderPreviewIntoSac(sac, lootBox, slot, now) {
     if (!slot || !slot.res || !Array.isArray(slot.res.loot)) {
-      clearPreviewFromBox(box);
+      clearPreviewFromSac(sac);
       return;
     }
     const prog = computeProgress(slot, now);
     const totalFloors = Math.max(0, Number(slot.res.floors) || 0);
     if (prog.done || prog.floor >= totalFloors) {
-      clearPreviewFromBox(box);
+      clearPreviewFromSac(sac);
       return;
     }
 
     const pending = sumPendingLoot(slot, prog.floor, totalFloors);
     const entries = buildPendingEntries(pending);
     if (pending.money <= 0 && entries.length === 0) {
-      clearPreviewFromBox(box);
+      clearPreviewFromSac(sac);
       return;
     }
 
     const sig = `${slot.id || ''}|${prog.floor}|${pending.money}|${entries.map((e) => `${e.tip}:${e.n}`).join(',')}`;
-    // 若游戏刚重置了 innerHTML（导致之前的预览节点被清掉），即便 sig 相同也要重新挂载
-    const hasExisting = !!box.querySelector(`.${PREVIEW_CLASS}`);
-    if (box.dataset.pcUgPrevSig === sig && hasExisting) return;
+    const prevBox = ensurePreviewBox(sac);
+    if (prevBox.dataset.pcUgPrevSig === sig) return;
 
-    clearPreviewFromBox(box);
-    const frag = document.createDocumentFragment();
+    // 收集当前已挂载的预览节点，按 key 复用，避免销毁重建 <img> 引起闪烁
+    const existingByKey = new Map();
+    const curChildren = Array.from(prevBox.children || []);
+    for (let i = 0; i < curChildren.length; i++) {
+      const child = curChildren[i];
+      const key = child.getAttribute && child.getAttribute('data-pc-key');
+      if (key) existingByKey.set(key, child);
+      else child.remove();
+    }
+
+    const desiredNodes = [];
 
     if (pending.money > 0) {
-      const moneyEl = document.createElement('span');
-      moneyEl.className = `ug-li ug-money ${PREVIEW_CLASS}`;
-      moneyEl.title = '任务完成前还将获得的金钱';
-      moneyEl.textContent = `+${fmtNum(pending.money)} ₽`;
-      frag.appendChild(moneyEl);
+      const key = 'money';
+      let moneyEl = existingByKey.get(key);
+      if (moneyEl) {
+        existingByKey.delete(key);
+      } else {
+        moneyEl = document.createElement('span');
+        moneyEl.className = `ug-li ug-money ${PREVIEW_CLASS}`;
+        moneyEl.setAttribute('data-pc-key', key);
+        moneyEl.title = '任务完成前还将获得的金钱';
+      }
+      const nextText = `+${fmtNum(pending.money)} ₽`;
+      if (moneyEl.textContent !== nextText) moneyEl.textContent = nextText;
+      desiredNodes.push(moneyEl);
     }
 
+    // 处理可能出现多个相同化石/石板的情况，用序号区分 key
+    const tipSeen = Object.create(null);
     for (let i = 0; i < entries.length; i++) {
       const item = entries[i];
-      const chip = document.createElement('span');
-      chip.className = `mp-it ug-li ${PREVIEW_CLASS}`;
-      chip.setAttribute('data-ftip', item.tip);
+      const seq = (tipSeen[item.tip] = (tipSeen[item.tip] || 0) + 1);
+      const key = `${item.tip}#${seq}`;
+      let chip = existingByKey.get(key);
+      if (chip) {
+        existingByKey.delete(key);
+      } else {
+        chip = document.createElement('span');
+        chip.className = `mp-it ug-li ${PREVIEW_CLASS}`;
+        chip.setAttribute('data-pc-key', key);
+        chip.setAttribute('data-ftip', item.tip);
 
-      const img = document.createElement('img');
-      // 若页面里已渲染过同种道具图标（例如特殊浆果路径），优先复用其 src
-      const existingImg = box.querySelector(`[data-ftip="${item.tip}"] img`);
-      img.src = (existingImg && existingImg.getAttribute('src')) || item.src;
-      img.alt = '';
-      chip.appendChild(img);
-
-      if (item.n > 1) {
-        const badge = document.createElement('b');
-        badge.className = 'it-c';
-        badge.textContent = fmtNum(item.n);
-        chip.appendChild(badge);
+        const img = document.createElement('img');
+        const existingImg = lootBox && lootBox.querySelector(`[data-ftip="${item.tip}"] img`);
+        img.src = (existingImg && existingImg.getAttribute('src')) || item.src;
+        img.alt = '';
+        chip.appendChild(img);
       }
-      frag.appendChild(chip);
+
+      let badge = chip.querySelector('.it-c');
+      if (item.n > 1) {
+        const nextCount = fmtNum(item.n);
+        if (!badge) {
+          badge = document.createElement('b');
+          badge.className = 'it-c';
+          chip.appendChild(badge);
+        }
+        if (badge.textContent !== nextCount) badge.textContent = nextCount;
+      } else if (badge) {
+        badge.remove();
+      }
+
+      desiredNodes.push(chip);
     }
 
-    box.appendChild(frag);
-    box.dataset.pcUgPrevSig = sig;
+    // 移除已经全部获得（不再属于 pending）的旧预览节点
+    for (const stale of existingByKey.values()) stale.remove();
+
+    // 仅在顺序变化或新节点挂载时操作 DOM，已有节点位置不变时不触发重排/重绘
+    for (let i = 0; i < desiredNodes.length; i++) {
+      const node = desiredNodes[i];
+      const curAtIdx = prevBox.children[i];
+      if (curAtIdx !== node) {
+        if (curAtIdx && typeof prevBox.insertBefore === 'function') {
+          prevBox.insertBefore(node, curAtIdx);
+        } else {
+          prevBox.appendChild(node);
+        }
+      }
+    }
+
+    prevBox.dataset.pcUgPrevSig = sig;
   }
 
   function syncNow() {
@@ -381,12 +523,13 @@
 
     for (let i = 0; i < bays.length; i++) {
       const bay = bays[i];
-      const box = bay.querySelector('.ug-loot[data-p="loot"]');
-      if (!box) continue;
+      const sac = bay.querySelector('.ug-sac');
+      const lootBox = bay.querySelector('.ug-loot[data-p="loot"]');
       const bayIndex = Number(bay.getAttribute('data-bay'));
       if (!Number.isFinite(bayIndex)) continue;
       const slot = slotForBay(slots, bayIndex, slotsMax);
-      renderPreviewIntoBox(box, slot, now);
+      renderEtaIntoBay(bay, slot, now);
+      if (sac && lootBox) renderPreviewIntoSac(sac, lootBox, slot, now);
     }
   }
 

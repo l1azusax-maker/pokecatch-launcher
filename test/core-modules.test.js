@@ -59,7 +59,6 @@ test('settings-store sanitizes legacy and removed keys', async (t) => {
   const loaded = loadSettings(file);
   assert.deepEqual(loaded, {
     keepActive: false,
-    shinyEgg: true,
     undergroundPreview: true,
     minimizeToTray: true,
     alwaysOnTop: true,
@@ -244,123 +243,6 @@ test('app-updater tracks lifecycle states and exposes manual check and install',
   assert.equal(inst.ok, true);
   assert.equal(fake.installed, true);
   ctrl.dispose();
-});
-
-test('shiny-egg userscript computes deterministic shiny rolls and caches JSON parsing', async () => {
-  const source = await fs.promises.readFile(path.join(__dirname, '..', 'scripts', 'shiny-egg.user.js'), 'utf8');
-  let parseCount = 0;
-  let observerOpts = null;
-  const origParse = JSON.parse;
-  const savePayload = JSON.stringify({
-    trainer: { since: 1700000000, id: 'trainer-1' },
-    pension: {
-      eggs: [
-        { uid: 'egg-1', shiny: true },
-        { uid: 'egg-2', shiny: false },
-      ],
-    },
-  });
-
-  const makeCard = (uid) => {
-    const markers = [];
-    const nameEl = {
-      querySelectorAll: () => [...markers],
-      querySelector: () => null,
-      append: (m) => markers.push(m),
-    };
-    const imgClasses = new Set();
-    let imgSrc = 'assets/pokemon/25.png';
-    const imgEl = {
-      getAttribute: () => imgSrc,
-      setAttribute: (_k, v) => { imgSrc = v; },
-      classList: {
-        toggle: (c, f) => (f ? imgClasses.add(c) : imgClasses.delete(c)),
-        contains: (c) => imgClasses.has(c),
-        remove: (c) => imgClasses.delete(c),
-      },
-    };
-    return {
-      dataset: { egg: uid },
-      querySelector: (sel) => (sel === '.egg-mon img' ? imgEl : sel === '.meta > b' ? nameEl : null),
-      getImgSrc: () => imgSrc,
-      getMarkerCount: () => markers.length,
-    };
-  };
-
-  const card1 = makeCard('egg-1');
-  const card2 = makeCard('egg-2');
-  const fakeGrid = {
-    isConnected: true,
-    querySelectorAll: (sel) => (sel === '.pen-egg[data-egg]' ? [card1, card2] : []),
-  };
-
-  const timers = [];
-  const windowObj = {
-    launcher: { getSettings: async () => ({ shinyEgg: true }) },
-    addEventListener: () => {},
-  };
-  const fakeDocument = {
-    head: { appendChild: () => {} },
-    documentElement: { appendChild: () => {} },
-    getElementById: () => ({}),
-    createElement: () => ({ setAttribute: () => {}, className: '', remove: () => {} }),
-    querySelector: (sel) => (sel === '#pen-eggs' ? fakeGrid : null),
-    querySelectorAll: () => [],
-  };
-
-  const sandbox = {
-    window: windowObj,
-    document: fakeDocument,
-    localStorage: { getItem: () => savePayload },
-    MutationObserver: class {
-      observe(_el, opts) { observerOpts = opts; }
-      disconnect() {}
-    },
-    JSON: {
-      parse: (...args) => { parseCount++; return origParse(...args); },
-      stringify: JSON.stringify,
-    },
-    setTimeout: (fn, delay) => {
-      const id = timers.length + 1;
-      timers.push({ id, fn, delay });
-      return id;
-    },
-    clearTimeout: () => {},
-    Math,
-    Map,
-    Array,
-    Object,
-    String,
-    Number,
-    Boolean,
-    Promise,
-  };
-
-  vm.runInNewContext(source, sandbox);
-  const api = windowObj.__pcShinyEggPreview;
-  assert.ok(api && typeof api.isShinyEgg === 'function' && typeof api.hash === 'function');
-
-  assert.equal(api.isShinyEgg({ shiny: true }, {}), true);
-  assert.equal(api.isShinyEgg({ shiny: false }, {}), false);
-  const h1 = api.hash('1700000000:trainer-1|egg|42|0');
-  const h2 = api.hash('1700000000:trainer-1|egg|42|0');
-  assert.equal(h1, h2);
-  assert.ok(h1 >= 0 && h1 < 1);
-
-  api.scan();
-  const scanTimer1 = timers.filter((t) => t.delay === 0).pop();
-  scanTimer1.fn();
-  assert.equal(parseCount, 1);
-  assert.equal(card1.getImgSrc(), 'assets/pokemon/shiny/25.png');
-  assert.equal(card1.getMarkerCount(), 1);
-  assert.equal(card2.getImgSrc(), 'assets/pokemon/25.png');
-  assert.equal(card2.getMarkerCount(), 0);
-  assert.equal(Boolean(observerOpts && observerOpts.characterData), false);
-
-  api.scan();
-  const scanTimer2 = timers.filter((t) => t.delay === 0).pop();
-  scanTimer2.fn();
-  assert.equal(parseCount, 1);
 });
 
 test('memory-manager runs timeout-guarded safe GC, skips when hidden, and never sends pressure signals', async () => {
@@ -635,12 +517,25 @@ test('underground-loot userscript previews unobtained rewards with gray mask and
     return el;
   }
 
+  const gainEl = makeEl('span');
+  gainEl.className = 'ug-gain';
+  gainEl.querySelector = (sel) => (sel === '.pc-ug-eta' ? gainEl.children.find((c) => c.classList.contains('pc-ug-eta')) || null : null);
+  const sacEl = makeEl('div');
+  sacEl.className = 'ug-sac';
   const lootBox = makeEl('div');
   lootBox.className = 'ug-loot';
   lootBox.setAttribute('data-p', 'loot');
+  sacEl.appendChild(lootBox);
+  sacEl.querySelector = (sel) => (sel === '.pc-ug-prev-box' ? sacEl.children.find((c) => c.classList.contains('pc-ug-prev-box')) || null : null);
   const bayEl = {
     getAttribute: (k) => (k === 'data-bay' ? '0' : null),
-    querySelector: (sel) => (sel === '.ug-loot[data-p="loot"]' ? lootBox : null),
+    querySelector: (sel) => (
+      sel === '.ug-sac' ? sacEl
+        : sel === '.ug-loot[data-p="loot"]' ? lootBox
+          : sel === '.ug-gain' ? gainEl
+            : sel === '.pc-ug-eta' ? gainEl.querySelector('.pc-ug-eta')
+              : null
+    ),
   };
   const screenEl = {
     querySelectorAll: (sel) => (sel === '.ug-bay[data-bay]' ? [bayEl] : []),
@@ -648,14 +543,16 @@ test('underground-loot userscript previews unobtained rewards with gray mask and
   const headEl = makeEl('head');
   const styles = new Map();
 
+  let currentNow = now;
   const sandbox = {
     console,
-    Date: { now: () => now },
+    Date: { now: () => currentNow },
     Math,
     Number,
     String,
     Array,
     Object,
+    Map,
     Promise,
     JSON: {
       parse: (s) => { parseSizes.push(s.length); return origParse(s); },
@@ -674,9 +571,24 @@ test('underground-loot userscript previews unobtained rewards with gray mask and
       documentElement: headEl,
       getElementById: (id) => styles.get(id) || null,
       querySelector: (sel) => (sel === '#screen-underground.active' ? screenEl : null),
-      querySelectorAll: (sel) => (sel === '#screen-underground .ug-loot[data-p="loot"]' ? [lootBox] : []),
+      querySelectorAll: (sel) => (
+        sel === '#screen-underground .pc-ug-prev-box'
+          ? sacEl.children.filter((c) => c.classList.contains('pc-ug-prev-box'))
+          : sel === '#screen-underground .pc-ug-eta'
+            ? gainEl.children.filter((c) => c.classList.contains('pc-ug-eta'))
+            : []
+      ),
       createElement: (tag) => {
         const el = makeEl(tag);
+        el.insertBefore = function (node, ref) {
+          const oldIdx = this.children.indexOf(node);
+          if (oldIdx >= 0) this.children.splice(oldIdx, 1);
+          const refIdx = this.children.indexOf(ref);
+          if (refIdx >= 0) this.children.splice(refIdx, 0, node);
+          else this.children.push(node);
+          node.parentNode = this;
+          return node;
+        };
         if (tag === 'style') {
           Object.defineProperty(el, 'id', {
             set(v) { this._id = v; styles.set(v, this); },
@@ -704,8 +616,10 @@ test('underground-loot userscript previews unobtained rewards with gray mask and
   assert.equal(parseSizes.length, 1);
   assert.ok(parseSizes[0] < 1000);
 
-  // 确认按原生排序（金钱 + 化石9 > 石板8 > 传说晶洞7 > 糖果2 > 碎片1）渲染了带 pc-ug-prev 遮罩类的预览节点
-  const prevNodes = lootBox.children.filter((c) => c.classList.contains('pc-ug-prev'));
+  // 确认挂载在独立兄弟容器 .pc-ug-prev-box（游戏覆写 .ug-loot 不会清空它），按原生排序渲染
+  const prevBox = sacEl.querySelector('.pc-ug-prev-box');
+  assert.ok(prevBox);
+  const prevNodes = prevBox.children.filter((c) => c.classList.contains('pc-ug-prev'));
   assert.equal(prevNodes.length, 6);
   assert.equal(prevNodes[0].textContent, '+750 ₽'); // floor 2 (300) + floor 3 (450)
   assert.deepEqual(
@@ -713,9 +627,23 @@ test('underground-loot userscript previews unobtained rewards with gray mask and
     ['fossil:138', 'plate:fire', 'geode:3', 'item:rare-candy', 'item:event-shard']
   );
 
-  // 关闭开关后立刻清理所有预览节点
+  // 确认显示精确最终层数与剩余时间（不含“预计”）
+  const etaEl = gainEl.querySelector('.pc-ug-eta');
+  assert.ok(etaEl);
+  assert.equal(etaEl.textContent, '止步 3 层 · 剩余 1分00秒');
+
+  // 推进到第 2 层完成（step = 12）：复用原有 fossil/plate/shard DOM 节点不重建，避免闪烁
+  const fossilNodeBefore = prevNodes[1];
+  currentNow = start + 12 * 2800;
+  sandbox.window.__pcUndergroundLootPreview.sync();
+  const prevNodesAfter = prevBox.children.filter((c) => c.classList.contains('pc-ug-prev'));
+  assert.equal(prevNodesAfter[0].textContent, '+450 ₽');
+  assert.equal(prevNodesAfter[1], fossilNodeBefore);
+
+  // 关闭开关后立刻清理所有预览容器与层数/时间标签
   sandbox.window.__pcUndergroundLootPreview.set(false);
-  assert.equal(lootBox.children.filter((c) => c.classList.contains('pc-ug-prev')).length, 0);
+  assert.equal(sacEl.querySelector('.pc-ug-prev-box'), null);
+  assert.equal(gainEl.querySelector('.pc-ug-eta'), null);
 });
 
 test('builtin-optimize guards 0x0 createImageData and self-heals stuck underground bay._wiping', () => {
