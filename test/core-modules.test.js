@@ -60,6 +60,7 @@ test('settings-store sanitizes legacy and removed keys', async (t) => {
   assert.deepEqual(loaded, {
     keepActive: false,
     undergroundPreview: true,
+    slotPreview: true,
     minimizeToTray: true,
     alwaysOnTop: true,
     muted: true,
@@ -703,4 +704,142 @@ test('builtin-optimize guards 0x0 createImageData and self-heals stuck undergrou
   assert.equal(stuckBay._wiping, false);
   assert.equal(ditherRemoved, true);
   assert.deepEqual(removedClasses, ['leaving', 'entering']);
+});
+
+test('slot-predictor computes deterministic draws for all 9 paytable rows and prepends fixed-width ETA before .cs-gcombo', async () => {
+  const scriptSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'slot-predictor.user.js'), 'utf8');
+  const saveObj = {
+    trainer: { since: 1700000000, id: 'trainer-slot-1' },
+    bigPadding: 'z'.repeat(50000),
+    casino: { n: { sq: { '10x3': 5 } } },
+  };
+  const rawSave = JSON.stringify(saveObj);
+  const parseSizes = [];
+  const origParse = JSON.parse;
+
+  function makeRow() {
+    const combo = { className: 'cs-gcombo' };
+    const pay = { className: 'cs-gpay' };
+    const children = [combo, pay];
+    return {
+      children,
+      querySelector(sel) {
+        if (sel === '.cs-gcombo') return combo;
+        if (sel === '.pc-sp-eta') return children.find((c) => String(c.className || '').includes('pc-sp-eta')) || null;
+        return null;
+      },
+      insertBefore(node, ref) {
+        const idx = children.indexOf(ref);
+        if (idx >= 0) children.splice(idx, 0, node);
+        else children.push(node);
+        node.parentNode = this;
+      },
+      appendChild(node) {
+        children.push(node);
+        node.parentNode = this;
+      },
+    };
+  }
+
+  const rows = Array.from({ length: 9 }, makeRow);
+  const gainsEl = {
+    querySelectorAll: (sel) => (sel === '.cs-grow' ? rows : []),
+  };
+  const multBtn = { disabled: false, textContent: '×10' };
+  const screenEl = {
+    classList: { contains: (c) => c === 'active' },
+    getAttribute: (k) => (k === 'data-tab' ? 'slots' : null),
+    querySelector: (sel) => (sel === '.cs-gains' ? gainsEl : sel === '.cs-slots .cs-mult' ? multBtn : null),
+  };
+
+  const styles = new Map();
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Map,
+    Promise,
+    JSON: {
+      parse: (s) => { parseSizes.push(s.length); return origParse(s); },
+      stringify: JSON.stringify,
+    },
+    localStorage: { getItem: (k) => (k === 'gachamon-save-v1' ? rawSave : null) },
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    MutationObserver: class { observe() {} disconnect() {} },
+    document: {
+      hidden: false,
+      head: { appendChild() {} },
+      documentElement: { appendChild() {} },
+      getElementById: (id) => (id === 'screen-casino' ? screenEl : styles.get(id) || null),
+      querySelector: (sel) => (sel === '#screen-casino.active' ? screenEl : null),
+      querySelectorAll: (sel) => (sel === '#screen-casino .pc-sp-eta' ? rows.map((r) => r.querySelector('.pc-sp-eta')).filter(Boolean) : []),
+      createElement: (tag) => {
+        const el = {
+          tagName: tag.toUpperCase(),
+          className: '',
+          textContent: '',
+          parentNode: null,
+          remove() {
+            if (!this.parentNode) return;
+            const idx = this.parentNode.children.indexOf(this);
+            if (idx >= 0) this.parentNode.children.splice(idx, 1);
+            this.parentNode = null;
+          },
+        };
+        if (tag === 'style') {
+          Object.defineProperty(el, 'id', {
+            set(v) { this._id = v; styles.set(v, el); },
+            get() { return this._id; },
+          });
+        }
+        return el;
+      },
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    window: null,
+  };
+  sandbox.window = sandbox;
+  sandbox.launcher = {
+    getSettings: () => Promise.resolve({ slotPreview: true }),
+    onSettingsChanged: () => {},
+  };
+
+  vm.runInNewContext(scriptSrc, sandbox);
+  await new Promise((r) => setTimeout(r, 10));
+
+  // 确认仅解析了 trainer 与 casino 局部切片，没有解析 50KB 整份存档
+  assert.equal(parseSizes.length, 2);
+  assert.ok(parseSizes.every((sz) => sz < 500));
+
+  // 确认 9 行奖励均在 .cs-gcombo 前方插入了 .pc-sp-eta，且与 predictAllCombos 结果逐行一致
+  const api = sandbox.window.__pcSlotPredictor;
+  const expected = api.predictAllCombos('1700000000:trainer-slot-1', 10, 5);
+  const keys = ['seven', 'bar', 'pika', 'magneti', 'psy', 'koki', 'berry', 'berry2', 'koki2'];
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const eta = rows[i].children[0];
+    assert.ok(eta && eta.className.includes('pc-sp-eta'));
+    assert.equal(rows[i].children[1].className, 'cs-gcombo');
+    assert.equal(eta.textContent, `${expected[k]}抽后`);
+    assert.equal(api.evaluateSpin('1700000000:trainer-slot-1', 10, 5 + expected[k] - 1).hits[k], true);
+  }
+
+  // 验证按剩余抽数阶梯配色
+  assert.equal(api.tierClassForDraws(1), 'tier-now');
+  assert.equal(api.tierClassForDraws(3), 'tier-near');
+  assert.equal(api.tierClassForDraws(15), 'tier-soon');
+  assert.equal(api.tierClassForDraws(60), 'tier-mid');
+  assert.equal(api.tierClassForDraws(250), 'tier-far');
+
+  // 关闭开关后立刻移除全部预测节点
+  api.set(false);
+  assert.equal(rows.filter((r) => r.querySelector('.pc-sp-eta')).length, 0);
 });
