@@ -463,8 +463,8 @@ test('underground-loot userscript previews unobtained rewards with gray mask and
             at: [3, 10, 20],
             loot: [
               [{ k: 'money', n: 150 }, { k: 'item', id: 'rare-candy' }],
-              [{ k: 'money', n: 300 }, { k: 'geode', t: 3 }, { k: 'item', id: 'rare-candy' }],
-              [{ k: 'money', n: 450 }, { k: 'fossil', id: 138, lv: 20, reg: 'kanto' }, { k: 'plate', type: 'fire', t: 2 }, { k: 'shards', n: 8 }],
+              [{ k: 'money', n: 300 }, { k: 'geode', t: 4 }, { k: 'geode', t: 3 }, { k: 'item', id: 'rare-candy' }],
+              [{ k: 'money', n: 450 }, { k: 'fossil', id: 696, lv: 20, reg: 'kalos' }, { k: 'plate', type: 'fire', t: 2 }, { k: 'shards', n: 8 }],
             ],
           },
         },
@@ -617,16 +617,18 @@ test('underground-loot userscript previews unobtained rewards with gray mask and
   assert.equal(parseSizes.length, 1);
   assert.ok(parseSizes[0] < 1000);
 
-  // 确认挂载在独立兄弟容器 .pc-ug-prev-box（游戏覆写 .ug-loot 不会清空它），按原生排序渲染
+  // 确认挂载在独立兄弟容器 .pc-ug-prev-box（游戏覆写 .ug-loot 不会清空它），按原生排序渲染（含 Mega 晶洞与卡洛斯化石）
   const prevBox = sacEl.querySelector('.pc-ug-prev-box');
   assert.ok(prevBox);
   const prevNodes = prevBox.children.filter((c) => c.classList.contains('pc-ug-prev'));
-  assert.equal(prevNodes.length, 6);
+  assert.equal(prevNodes.length, 7);
   assert.equal(prevNodes[0].textContent, '+750 ₽'); // floor 2 (300) + floor 3 (450)
   assert.deepEqual(
     prevNodes.slice(1).map((n) => n.getAttribute('data-ftip')),
-    ['fossil:138', 'plate:fire', 'geode:3', 'item:rare-candy', 'item:event-shard']
+    ['fossil:696', 'plate:fire', 'geode:4', 'geode:3', 'item:rare-candy', 'item:event-shard']
   );
+  assert.equal(prevNodes[1].children[0].src, 'assets/items/jaw-fossil.png');
+  assert.equal(prevNodes[3].children[0].src, 'assets/ui/underground/geode-mega.png');
 
   // 确认显示精确最终层数与剩余时间（不含“预计”）
   const etaEl = gainEl.querySelector('.pc-ug-eta');

@@ -27,9 +27,9 @@
   const PREVIEW_CLASS = 'pc-ug-prev';
   const PREV_BOX_CLASS = 'pc-ug-prev-box';
   const ETA_CLASS = 'pc-ug-eta';
-  const MAX_FLOORS = 500; // CONFIG.UNDERGROUND.FLOORS
+  const MAX_FLOORS = 1000; // CONFIG.UNDERGROUND.FLOORS (v0.6.0+)
 
-  const GEODE_TIERS = ['common', 'uncommon', 'rare', 'legendary'];
+  const GEODE_TIERS = ['common', 'uncommon', 'rare', 'legendary', 'mega'];
   const FOSSIL_ITEMS = Object.freeze({
     138: 'helix-fossil',
     140: 'dome-fossil',
@@ -40,6 +40,8 @@
     410: 'armor-fossil',
     564: 'cover-fossil',
     566: 'plume-fossil',
+    696: 'jaw-fossil',
+    698: 'sail-fossil',
   });
 
   const CSS = `
@@ -218,7 +220,7 @@
 
   // 汇总 [fromFloor, toFloor) 区间内尚未获得的掉落（与游戏 Underground.lootSum 对齐）
   function sumPendingLoot(slot, fromFloor, toFloor) {
-    const out = { money: 0, shards: 0, items: Object.create(null), geodes: [0, 0, 0, 0], plates: [], fossils: [] };
+    const out = { money: 0, shards: 0, items: Object.create(null), geodes: [0, 0, 0, 0, 0], plates: [], fossils: [] };
     const loot = Array.isArray(slot && slot.res && slot.res.loot) ? slot.res.loot : [];
     const start = Math.max(0, Math.floor(fromFloor || 0));
     const end = Math.min(loot.length, Math.max(start, Math.floor(toFloor || 0)));
@@ -231,7 +233,7 @@
         if (entry.k === 'money') out.money += Number(entry.n) || 0;
         else if (entry.k === 'shards') out.shards += Number(entry.n) || 0;
         else if (entry.k === 'item' && entry.id) out.items[entry.id] = (out.items[entry.id] || 0) + 1;
-        else if (entry.k === 'geode' && entry.t >= 0 && entry.t < 4) out.geodes[entry.t]++;
+        else if (entry.k === 'geode' && entry.t >= 0 && entry.t < GEODE_TIERS.length) out.geodes[entry.t]++;
         else if (entry.k === 'plate' && entry.type) out.plates.push(entry);
         else if (entry.k === 'fossil' && entry.id != null) out.fossils.push(entry);
       }
