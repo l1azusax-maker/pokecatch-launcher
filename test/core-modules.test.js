@@ -61,6 +61,7 @@ test('settings-store sanitizes legacy and removed keys', async (t) => {
     keepActive: false,
     undergroundPreview: true,
     slotPreview: true,
+    megaHelper: true,
     minimizeToTray: true,
     alwaysOnTop: true,
     muted: true,
@@ -844,4 +845,236 @@ test('slot-predictor computes deterministic draws for all 9 paytable rows and pr
   // 关闭开关后立刻移除全部预测节点
   api.set(false);
   assert.equal(rows.filter((r) => r.querySelector('.pc-sp-eta')).length, 0);
+});
+
+test('mega-helper overlays remaining count on unowned stone boxes, hides on owned, and toggles full-width raid schedule tab', async () => {
+  const scriptSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'mega-helper.user.js'), 'utf8');
+  const saveObj = {
+    trainer: { since: 1793330229159, id: '82223' },
+    bigPadding: 'y'.repeat(50000),
+    mega: {
+      g: { mawilite: [0, 1] },
+      s: {},
+      r: { slowbronite: 0 },
+      n: {},
+      q: {},
+    },
+    under: { opened: [10, 5, 2, 1, 0] },
+  };
+  const rawSave = JSON.stringify(saveObj);
+  const parseSizes = [];
+  const origParse = JSON.parse;
+
+  function makeEl(tag, cls = '') {
+    const classes = new Set(cls ? cls.split(/\s+/).filter(Boolean) : []);
+    const listeners = Object.create(null);
+    const attrs = Object.create(null);
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      children: [],
+      textContent: '',
+      innerHTML: '',
+      hidden: false,
+      parentNode: null,
+      get nextSibling() {
+        if (!this.parentNode) return null;
+        const i = this.parentNode.children.indexOf(this);
+        return i >= 0 ? (this.parentNode.children[i + 1] || null) : null;
+      },
+      get className() { return [...classes].join(' '); },
+      set className(v) {
+        classes.clear();
+        for (const c of String(v || '').split(/\s+/)) if (c) classes.add(c);
+      },
+      classList: {
+        contains: (c) => classes.has(c),
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        toggle: (c, force) => {
+          const on = force === undefined ? !classes.has(c) : Boolean(force);
+          if (on) classes.add(c); else classes.delete(c);
+          return on;
+        },
+      },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+      addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+      click() { (listeners.click || []).forEach((fn) => fn()); },
+      appendChild(child) {
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(child, ref) {
+        child.parentNode = this;
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        return child;
+      },
+      remove() {
+        if (!this.parentNode) return;
+        const idx = this.parentNode.children.indexOf(this);
+        if (idx >= 0) this.parentNode.children.splice(idx, 1);
+        this.parentNode = null;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const match = (n) => {
+          if (sel === '.gm-body') return n.classList.contains('gm-body');
+          if (sel === '.gm-seg:not(.pc-mg-raid-seg)') return n.classList.contains('gm-seg') && !n.classList.contains('pc-mg-raid-seg');
+          if (sel === 'button[data-v]') return n.tagName === 'BUTTON' && n.getAttribute('data-v') != null;
+          if (sel === 'button[data-v="shiny"].on') return n.tagName === 'BUTTON' && n.getAttribute('data-v') === 'shiny' && n.classList.contains('on');
+          if (sel === '.pc-mg-raid-seg') return n.classList.contains('pc-mg-raid-seg');
+          if (sel === '.pc-mg-raid-tab') return n.classList.contains('pc-mg-raid-tab');
+          if (sel === '.pc-mg-sched') return n.classList.contains('pc-mg-sched');
+          if (sel === '.gm-cell[data-g]') return n.classList.contains('gm-cell') && n.getAttribute('data-g') != null;
+          if (sel === '.pc-mg-num') return n.classList.contains('pc-mg-num');
+          if (sel === '.pc-ms-seg button') return false;
+          return false;
+        };
+        const walk = (node) => {
+          for (const c of node.children) {
+            if (match(c)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+    };
+    return el;
+  }
+
+  const root = makeEl('div');
+  const body = makeEl('div', 'gm-body');
+  const nativeSeg = makeEl('div', 'gm-seg');
+  const normalBtn = makeEl('button', 'on');
+  normalBtn.setAttribute('data-v', 'normal');
+  const shinyBtn = makeEl('button', '');
+  shinyBtn.setAttribute('data-v', 'shiny');
+  nativeSeg.appendChild(normalBtn);
+  nativeSeg.appendChild(shinyBtn);
+
+  const cellUnowned = makeEl('button', 'gm-cell unknown');
+  cellUnowned.setAttribute('data-g', 'slowbronite');
+  const cellOwned = makeEl('button', 'gm-cell used');
+  cellOwned.setAttribute('data-g', 'mawilite');
+  const grid = makeEl('div', 'gm-grid');
+  grid.appendChild(cellUnowned);
+  grid.appendChild(cellOwned);
+
+  body.appendChild(nativeSeg);
+  body.appendChild(grid);
+  root.appendChild(body);
+
+  const styles = new Map();
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Map,
+    Promise,
+    Intl,
+    JSON: {
+      parse: (s) => { parseSizes.push(s.length); return origParse(s); },
+      stringify: JSON.stringify,
+    },
+    localStorage: null,
+    Storage: null,
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    queueMicrotask: (fn) => fn(),
+    MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
+    document: {
+      hidden: false,
+      head: { appendChild() {} },
+      documentElement: { appendChild() {} },
+      getElementById: (id) => (id === 'gems-root' ? root : styles.get(id) || null),
+      querySelector: (sel) => (sel === '#gems-root .pc-mg-sched' ? body.querySelector('.pc-mg-sched') : null),
+      querySelectorAll: (sel) => {
+        if (sel === '#gems-root .pc-mg-num') return root.querySelectorAll('.pc-mg-num');
+        if (sel === '#gems-root .pc-mg-raid-seg') return root.querySelectorAll('.pc-mg-raid-seg');
+        if (sel === '#gems-root .pc-mg-sched') return root.querySelectorAll('.pc-mg-sched');
+        if (sel === '#gems-root .pc-mg-sched-mode') return body.classList.contains('pc-mg-sched-mode') ? [body] : [];
+        return [];
+      },
+      createElement: (tag) => {
+        const el = makeEl(tag);
+        if (tag === 'style') {
+          Object.defineProperty(el, 'id', {
+            set(v) { this._id = v; styles.set(v, el); },
+            get() { return this._id; },
+          });
+        }
+        return el;
+      },
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    window: null,
+  };
+  let currentSave = rawSave;
+  class FakeStorage {
+    getItem(k) { return k === 'gachamon-save-v1' ? currentSave : null; }
+    setItem(k, v) { if (k === 'gachamon-save-v1') currentSave = v; }
+  }
+  sandbox.Storage = FakeStorage;
+  sandbox.localStorage = new FakeStorage();
+  sandbox.window = sandbox;
+  sandbox.launcher = {
+    getSettings: () => Promise.resolve({ megaHelper: true }),
+    onSettingsChanged: () => {},
+  };
+
+  vm.runInNewContext(scriptSrc, sandbox);
+  await new Promise((r) => setTimeout(r, 10));
+
+  // 1. 仅局部解析 trainer 和 mega 切片，未解析 50KB 整份存档
+  assert.equal(parseSizes.length, 2);
+  assert.ok(parseSizes.every((sz) => sz < 500));
+
+  // 2. 未拥有超级石显示居中半透明数字（5），已拥有超级石不显示数字
+  const unownedNum = cellUnowned.querySelector('.pc-mg-num');
+  assert.ok(unownedNum);
+  assert.equal(unownedNum.textContent, '5');
+  assert.equal(cellOwned.querySelector('.pc-mg-num'), null);
+
+  // 3. 在 .gm-seg 正下方挂载了占满宽度的「团体战时刻表」tab，点击后切换为时刻表模式
+  const raidSeg = body.querySelector('.pc-mg-raid-seg');
+  assert.ok(raidSeg);
+  assert.equal(body.children[1], raidSeg);
+  const raidTabBtn = raidSeg.querySelector('.pc-mg-raid-tab');
+  assert.equal(raidTabBtn.textContent, '团体战时刻表');
+
+  raidTabBtn.click();
+  assert.equal(body.classList.contains('pc-mg-sched-mode'), true);
+  const schedPanel = body.querySelector('.pc-mg-sched');
+  assert.equal(schedPanel.hidden, false);
+  assert.ok(schedPanel.innerHTML.includes('超级呆壳兽'));
+  assert.equal(schedPanel.innerHTML.includes('按时间顺序排期'), false);
+
+  // 4. 点回普通超级石 tab 自动退出时刻表并恢复超级石视图
+  normalBtn.click();
+  assert.equal(body.classList.contains('pc-mg-sched-mode'), false);
+  assert.equal(schedPanel.hidden, true);
+
+  // 4b. 存档写入（例如打完 1 局团体战）时，无需切换界面自动同步预测剩余局数（5 -> 4）
+  const nextSave = rawSave.replace('"slowbronite":0', '"slowbronite":1');
+  sandbox.localStorage.setItem('gachamon-save-v1', nextSave);
+  assert.equal(cellUnowned.querySelector('.pc-mg-num').textContent, '4');
+
+  // 5. 关闭开关后彻底清理全部注入节点
+  sandbox.window.__pcMegaHelper.set(false);
+  assert.equal(cellUnowned.querySelector('.pc-mg-num'), null);
+  assert.equal(body.querySelector('.pc-mg-raid-seg'), null);
+  assert.equal(body.querySelector('.pc-mg-sched'), null);
 });

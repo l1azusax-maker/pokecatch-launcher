@@ -115,6 +115,7 @@
       keepActive: true,
       undergroundPreview: true,
       slotPreview: true,
+      megaHelper: true,
       minimizeToTray: false,
     },
     scripts: [],
@@ -212,12 +213,16 @@
       if (key === 'slotPreview' && window.__pcSlotPredictor) {
         try { window.__pcSlotPredictor.set(on); } catch (_) {}
       }
+      if (key === 'megaHelper' && window.__pcMegaHelper) {
+        try { window.__pcMegaHelper.set(on); } catch (_) {}
+      }
       // 仅提交当前开关字段，避免覆盖标题栏/托盘刚改动的静音或置顶状态。
       Promise.resolve(L.saveSettings({ [key]: on })).then((ok) => {
         if (ok === false) toast('保存失败');
         else if (key === 'keepActive') toast(on ? '最小化时保持在线' : '最小化时将按离线处理');
         else if (key === 'undergroundPreview') toast(on ? '已开启地下掉落预览' : '已关闭地下掉落预览');
         else if (key === 'slotPreview') toast(on ? '已开启老虎机预测' : '已关闭老虎机预测');
+        else if (key === 'megaHelper') toast(on ? '已开启超级石预测与时刻表' : '已关闭超级石预测与时刻表');
         else if (key === 'minimizeToTray') toast(on ? '关闭窗口时将收进系统托盘' : '关闭窗口时直接退出启动器');
       }).catch(() => toast('保存失败'));
     };
@@ -298,6 +303,7 @@
         <div class="op-card">
           ${switchRow('undergroundPreview', '提前预览地下探险', '任务开始后提前显示最终层数、剩余时间与本轮未获得掉落（虚线框展示）', s.undergroundPreview !== false)}
           ${switchRow('slotPreview', '预测游戏城老虎机', '在老虎机奖励列表各图标前方固定宽度显示距离下次中出的抽数（按远近着色）', s.slotPreview !== false)}
+          ${switchRow('megaHelper', '超级石预测与团体战时刻表', '在未拥有超级石框中心显示半透明剩余局数，并在超级石页新增团体战时刻表标签', s.megaHelper !== false)}
           ${switchRow('keepActive', '最小化时保持在线', '最小化或被遮挡时，游戏不会判定你离开，也不结算离线进度', s.keepActive !== false)}
           ${switchRow('minimizeToTray', '关闭窗口时收进托盘', '点击右上角关闭按钮后隐藏到系统托盘继续挂机，可在托盘右键退出', !!s.minimizeToTray)}
         </div>
@@ -340,6 +346,7 @@
       keepActive: s.keepActive !== false,
       undergroundPreview: s.undergroundPreview !== false,
       slotPreview: s.slotPreview !== false,
+      megaHelper: s.megaHelper !== false,
       minimizeToTray: s.minimizeToTray === true,
     };
     if (window.__pcUndergroundLootPreview) {
@@ -347,6 +354,9 @@
     }
     if (window.__pcSlotPredictor) {
       try { window.__pcSlotPredictor.set(state.settings.slotPreview); } catch (_) {}
+    }
+    if (window.__pcMegaHelper) {
+      try { window.__pcMegaHelper.set(state.settings.megaHelper); } catch (_) {}
     }
   }
 

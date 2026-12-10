@@ -416,7 +416,7 @@ function executeInjectedScript(wc, code) {
 async function injectScripts(wc) {
   if (!wc || wc.isDestroyed()) return;
   const builtinDir = path.join(__dirname, 'scripts');
-  const builtinFiles = ['launcher-tab.user.js', 'underground-loot.user.js', 'slot-predictor.user.js', 'builtin-optimize.user.js'];
+  const builtinFiles = ['launcher-tab.user.js', 'underground-loot.user.js', 'slot-predictor.user.js', 'mega-helper.user.js', 'builtin-optimize.user.js'];
   for (const f of builtinFiles) {
     const fp = path.join(builtinDir, f);
     try {
