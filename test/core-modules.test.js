@@ -1072,6 +1072,22 @@ test('mega-helper overlays remaining count on unowned stone boxes, hides on owne
   sandbox.localStorage.setItem('gachamon-save-v1', nextSave);
   assert.equal(cellUnowned.querySelector('.pc-mg-num').textContent, '4');
 
+  // 4c. 核验 v0.6.249 软保底（团体战 dry.{n,s} 与特殊地点 qd）确实会缩短高干涸局数的预测值
+  const predNoPity = sandbox.window.__pcMegaHelper.computeAllStonePredictions(
+    '1793330229159:82223',
+    { g: {}, s: {}, r: { gyaradosite: 0 }, dry: { gyaradosite: { n: 0, s: 0 } }, q: { gengarite: 0 }, qd: { gengarite: 0 } },
+    0,
+  );
+  const predHighPity = sandbox.window.__pcMegaHelper.computeAllStonePredictions(
+    '1793330229159:82223',
+    { g: {}, s: {}, r: { gyaradosite: 0 }, dry: { gyaradosite: { n: 220, s: 100 } }, q: { gengarite: 0 }, qd: { gengarite: 230 } },
+    0,
+  );
+  assert.equal(predHighPity.gyaradosite.normal, 1);
+  assert.equal(predHighPity.gyaradosite.shiny, 2); // 拿到普通石后第 2 局必出异色 + 100% 掉率
+  assert.equal(predHighPity.gengarite.normal <= 2 || predHighPity.gengarite.shiny <= 2, true);
+  assert.ok(predNoPity.gengarite.normal > 1 || predNoPity.gengarite.shiny > 1);
+
   // 5. 关闭开关后彻底清理全部注入节点
   sandbox.window.__pcMegaHelper.set(false);
   assert.equal(cellUnowned.querySelector('.pc-mg-num'), null);

@@ -1,7 +1,7 @@
 // ============================================================
 // 超级石预测 & 团体战时刻表（内置脚本，可在设置里开关）
 //
-// 实现依据：游戏客户端（bundle/app.4a1547283b.js）核验
+// 实现依据：游戏客户端（bundle/app.784c82c0ab.js / v0.6.249）核验
 //   1) 在超级石收集页（#gems-root）的未拥有超级石格子（.gm-cell.unknown）中心
 //      叠加半透明剩余获取局数数字（不超出格子边界，已拥有后不显示）；
 //      支持普通 / 异色两个页签自动切换对应预测。
@@ -34,8 +34,11 @@
   const MEGA_CHAPTER_EVENT_RATE = 0.075;
   const MEGA_CHAPTER_GEM_RATE = 0.03;
   const MEGA_CHAPTER_SHINY_RATE = 0.1;
+  const MEGA_CHAPTER_PITY = Object.freeze({ FROM: 30, STEP: 0.005, SHINY_FROM: 5, SHINY_STEP: 0.01 });
   const SHINY_FIRST_RATE = 0.1;
   const SPOT_RATE = 0.01;
+  const SPOT_PITY_FROM = 30;
+  const SPOT_PITY_STEP = 0.005;
   const GEODE4_STONE_RATE = 0.1;
   const MAX_SIM_STEPS = 50000;
 
@@ -509,25 +512,54 @@
     if (!seed || seed === ':') return out;
     const nMap = (mega && mega.n) || {};
     const qMap = (mega && mega.q) || {};
+    const qdMap = (mega && mega.qd) || {};
     const rMap = (mega && mega.r) || {};
+    const dryMap = (mega && mega.dry) || {};
 
-    // 1. 超级团体战 10 颗
+    // 1. 超级团体战 10 颗（含 v0.6.249 软保底 dry.{n,s} 与拥有普通石后必出异色规则）
     for (let i = 0; i < MEGA_CHAPTER_RAIDS.length; i++) {
       const r = MEGA_CHAPTER_RAIDS[i];
       const cur = Math.max(0, Math.floor(+rMap[r.key] || 0));
-      const gotN = hasStoneInSave(mega, r.key, false);
-      const gotS = hasStoneInSave(mega, r.key, true);
-      const entry = { normal: gotN ? 0 : null, shiny: gotS ? 0 : null };
-      const gemRate = r.gem != null ? r.gem : MEGA_CHAPTER_GEM_RATE;
-      if (!(gotN || r.shiny) || !gotS) {
+      let simN = hasStoneInSave(mega, r.key, false);
+      let simS = hasStoneInSave(mega, r.key, true);
+      const entry = { normal: simN ? 0 : null, shiny: simS ? 0 : null };
+      const dryEntry = dryMap[r.key];
+      let dryN = dryEntry ? Math.max(0, Math.floor(+dryEntry.n || 0)) : cur;
+      let dryS = dryEntry ? Math.max(0, Math.floor(+dryEntry.s || 0)) : Math.floor(cur * MEGA_CHAPTER_SHINY_RATE);
+      if (!(simN || r.shiny) || !simS) {
         for (let step = 1; step <= MAX_SIM_STEPS; step++) {
           const idx = cur + step - 1;
-          const isShiny = !!r.shiny || fixedRoll(seed, 'mraid:' + r.key, idx, 0) < MEGA_CHAPTER_SHINY_RATE;
-          const drops = fixedRoll(seed, 'mraid:' + r.key, idx, 1) < gemRate;
-          if (!drops) continue;
-          if (isShiny && entry.shiny === null) entry.shiny = step;
-          else if (!isShiny && !r.shiny && entry.normal === null) entry.normal = step;
-          if ((entry.normal !== null || r.shiny) && entry.shiny !== null) break;
+          const isShiny = !!r.shiny || simN || fixedRoll(seed, 'mraid:' + r.key, idx, 0) < MEGA_CHAPTER_SHINY_RATE;
+          let chance;
+          if (r.gem != null) {
+            chance = r.gem;
+          } else {
+            const attempt = (isShiny ? dryS : dryN) + 1;
+            const from = isShiny ? MEGA_CHAPTER_PITY.SHINY_FROM : MEGA_CHAPTER_PITY.FROM;
+            const inc = isShiny ? MEGA_CHAPTER_PITY.SHINY_STEP : MEGA_CHAPTER_PITY.STEP;
+            chance = Math.min(1, MEGA_CHAPTER_GEM_RATE + Math.max(0, attempt - from) * inc);
+          }
+          const drops = fixedRoll(seed, 'mraid:' + r.key, idx, 1) < chance;
+          if (isShiny) {
+            if (!simS) {
+              if (drops) {
+                dryS = 0;
+                simS = true;
+                if (entry.shiny === null) entry.shiny = step;
+              } else {
+                dryS += 1;
+              }
+            }
+          } else if (!simN) {
+            if (drops) {
+              dryN = 0;
+              simN = true;
+              if (entry.normal === null) entry.normal = step;
+            } else {
+              dryN += 1;
+            }
+          }
+          if ((simN || r.shiny) && simS) break;
         }
       }
       out[r.key] = entry;
@@ -563,18 +595,26 @@
       }
     }
 
-    // 3. 特殊地点带队触发 6 颗
+    // 3. 特殊地点带队触发 6 颗（含 v0.6.249 软保底 qd）
     for (let i = 0; i < MEGA_SPOTS.length; i++) {
       const k = MEGA_SPOTS[i];
       const cur = Math.max(0, Math.floor(+qMap[k] || 0));
       let simN = hasStoneInSave(mega, k, false);
       let simS = hasStoneInSave(mega, k, true);
+      let qd = Object.prototype.hasOwnProperty.call(qdMap, k)
+        ? Math.max(0, Math.floor(+qdMap[k] || 0))
+        : ((simN || simS) ? 0 : cur);
       out[k] = { normal: simN ? 0 : null, shiny: simS ? 0 : null };
       if (!(simN && simS)) {
         for (let step = 1; step <= MAX_SIM_STEPS; step++) {
           if (simN && simS) break;
           const idx = cur + step - 1;
-          if (fixedRoll(seed, 'spot:' + k, idx, 0) >= SPOT_RATE) continue;
+          const chance = Math.min(1, SPOT_RATE + Math.max(0, qd + 1 - SPOT_PITY_FROM) * SPOT_PITY_STEP);
+          if (fixedRoll(seed, 'spot:' + k, idx, 0) >= chance) {
+            qd += 1;
+            continue;
+          }
+          qd = 0;
           const isShiny = simN ? true : simS ? false : fixedRoll(seed, 'spot:' + k, idx, 1) < SHINY_FIRST_RATE;
           if (isShiny) {
             simS = true;
